@@ -227,6 +227,30 @@ body{background:#000;color:#fff;font-family:-apple-system,'Helvetica Neue',Arial
 let gpsData=null, azTrue=null, azMag=null, azMagRaw=null, decl=null, tilt=null, gamma=null, points=[];
 var calBeta=0, calGamma=0;
 
+/* STORAGE – every change is written to the phone at once, so points survive closing or a crash */
+var STORE_KEY='field-observer-points';
+function loadPoints(){
+  var raw=null;
+  try{
+    raw=localStorage.getItem(STORE_KEY);
+    var saved=raw?JSON.parse(raw):[];
+    if(!Array.isArray(saved)) throw new Error('not a list');
+    points=saved;
+  }catch(e){
+    /* keep unreadable data aside instead of overwriting it with the next point */
+    try{ if(raw) localStorage.setItem(STORE_KEY+'-poskozeno-'+Date.now(), raw); }catch(e2){}
+    alert('Uložené body se nepodařilo načíst.');
+  }
+}
+function persist(){
+  try{ localStorage.setItem(STORE_KEY, JSON.stringify(points)); return true; }
+  catch(e){ alert('POZOR: body se nepodařilo uložit do telefonu. Hned je vyexportujte.'); return false; }
+}
+/* the same app open in another tab */
+window.addEventListener('storage', function(e){
+  if(e.key===STORE_KEY || e.key===null){ loadPoints(); render(); updBtns(); }
+});
+
 /* PRECISION MEASUREMENT */
 var precSamples=[], precTimer=null, precInterval=null, precResult=null;
 var PREC_DURATION=60000; /* 60 seconds */
@@ -299,6 +323,7 @@ function savePrecision(){
     prec_n: precResult.n, prec_sd: precResult.sd,
     note: note
   });
+  persist();
   document.getElementById('note-in').value='';
   discardPrecision();
   render(); updBtns();
@@ -530,12 +555,16 @@ function savePoint(){
     note: note
   };
   points.unshift(p);
+  var stored=persist();
   document.getElementById('note-in').value='';
   render(); updBtns();
   var btn=document.getElementById('btn-save');
+  if(!stored) return;
   btn.textContent='✓ OK'; btn.classList.add('ok');
   setTimeout(function(){ btn.textContent='ULOŽIT'; btn.classList.remove('ok'); }, 900);
 }
+
+function esc(t){ return t.replace(/[&<>"]/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
 
 /* RENDER */
 function render(){
@@ -551,7 +580,7 @@ function render(){
     d.innerHTML=
       '<div class="pt-num">#'+p.id+'</div>'+
       '<div>'+
-        '<div class="pt-note '+(p.note?'':'empty')+'">'+(p.note||'(bez poznámky)')+'</div>'+
+        '<div class="pt-note '+(p.note?'':'empty')+'">'+(p.note?esc(p.note):'(bez poznámky)')+'</div>'+
         '<div class="pt-meta">'+
           '<div class="row">'+
             '<span><span class="ml">GEO</span> <span class="mv">'+fn(p.az_geo)+'</span></span>'+
@@ -578,11 +607,11 @@ function render(){
 
 function delPt(i){
   if(!confirm('Smazat bod #'+points[i].id+'?')) return;
-  points.splice(i,1); render(); updBtns();
+  points.splice(i,1); persist(); render(); updBtns();
 }
 function clearAll(){
   if(!points.length || !confirm('Smazat všech '+points.length+' bodů?')) return;
-  points=[]; render(); updBtns();
+  points=[]; persist(); render(); updBtns();
 }
 function updBtns(){
   var h=points.length>0;
@@ -629,10 +658,15 @@ function buildGeoJSON(){
 }
 
 /* EXPORT (download) */
+/* On iPhone a download opens the file over the whole app with no way back,
+   so the arrow button uses the share sheet (Save to Files) there. */
+var IS_IOS=/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
 function exportCSV(){
+  if(IS_IOS){ shareFile('csv'); return; }
   dlFile('field_observer_'+ds()+'.csv', buildCSV(), 'text/csv');
 }
 function exportGeoJSON(){
+  if(IS_IOS){ shareFile('geojson'); return; }
   dlFile('field_observer_'+ds()+'.geojson', buildGeoJSON(), 'application/json');
 }
 
@@ -647,7 +681,7 @@ function shareFile(type){
     var file=new File([content], name, {type:mime});
     if(navigator.canShare({files:[file]})){
       navigator.share({files:[file], title:'Field Observer export'})
-        .catch(function(e){ if(e.name!=='AbortError') dlFile(name,content,mime); });
+        .catch(function(e){ if(e.name!=='AbortError') alert('Export se nepodařil, zkuste to znovu. Body zůstávají uložené v telefonu.'); });
       return;
     }
   }
@@ -656,15 +690,21 @@ function shareFile(type){
 }
 
 /* HELPERS */
-function ds(){ return new Date().toISOString().slice(0,10); }
+/* local date and time, so exports from one day do not overwrite each other */
+function ds(){
+  var d=new Date(), z=function(v){ return String(v).padStart(2,'0'); };
+  return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+'_'+z(d.getHours())+'-'+z(d.getMinutes())+'-'+z(d.getSeconds());
+}
 function dlFile(name,content,mime){
   var a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([content],{type:mime}));
   a.download=name; a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); }, 60000);
 }
 
 /* INIT */
-startGPS(); initOri(); render();
+loadPoints(); startGPS(); initOri(); render(); updBtns();
+if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function(){});
 
 /* SERVICE WORKER – only on GitHub Pages */
 if('serviceWorker' in navigator && location.hostname.endsWith('github.io')){

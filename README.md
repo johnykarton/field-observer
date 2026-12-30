@@ -15,6 +15,8 @@ Vodováha – vizuální 2D bublina + hodnoty β (předo-zadní) a γ (boční n
 GPS – souřadnice, nadmořská výška, přesnost
 Uložení bodu – snapshot všech hodnot + volitelná poznámka / ID fotky
 Export – CSV a GeoJSON kompatibilní s QGIS / QField
+Body se ukládají průběžně v telefonu a zůstanou i po zavření aplikace (Safari a ikona na ploše mají každý svoje úložiště)
+Po prvním otevření se spustí i bez signálu
 Funguje jako PWA – lze přidat na plochu jako ikonu
 
 Jak spustit
