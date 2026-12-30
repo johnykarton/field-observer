@@ -196,8 +196,8 @@ body{background:#000;color:#fff;font-family:-apple-system,'Helvetica Neue',Arial
     </div>
     <div style="font-size:11px;color:#444;margin-bottom:10px;" id="r-info"></div>
     <div style="display:flex;gap:8px;">
-      <button onclick="savePrecision()" style="flex:1;background:#fff;color:#000;border:none;border-radius:8px;font-size:14px;font-weight:800;padding:10px;cursor:pointer;">ULOŽIT MĚŘENÍ</button>
-      <button onclick="discardPrecision()" style="background:#1a1a1a;color:#888;border:1px solid #333;border-radius:8px;font-size:13px;font-weight:700;padding:10px 14px;cursor:pointer;">SMAZAT</button>
+      <span style="flex:1;align-self:center;font-size:12px;color:#888;line-height:1.4;">Níže napište číslo bodu<br>a klepněte na ULOŽIT</span>
+      <button onclick="discardPrecision()" style="background:#1a1a1a;color:#888;border:1px solid #333;border-radius:8px;font-size:13px;font-weight:700;padding:10px 14px;cursor:pointer;">ZAHODIT</button>
     </div>
   </div>
 </div>
@@ -258,6 +258,7 @@ var PREC_DURATION=60000; /* 60 seconds */
 function startPrecision(){
   precSamples=[];
   precResult=null;
+  setSaveBusy(true);
   show('prec-idle',false); show('prec-measuring',true); show('prec-result',false);
   /* turn live values red */
   setMeasuringStyle(true);
@@ -289,6 +290,7 @@ function startPrecision(){
 function finishPrecision(){
   setMeasuringStyle(false);
   if(precSamples.length===0){ discardPrecision(); return; }
+  setSaveBusy(false);
 
   var azGeo=circMeanDeg(precSamples.map(function(s){return s.az;}));
   var azM  =precSamples[0].mag!=null ? circMeanDeg(precSamples.map(function(s){return s.mag;})) : null;
@@ -323,24 +325,34 @@ function savePrecision(){
     prec_n: precResult.n, prec_sd: precResult.sd,
     note: note
   });
-  persist();
+  var stored=persist();
   document.getElementById('note-in').value='';
   discardPrecision();
   render(); updBtns();
-  /* flash feedback */
-  var btn=document.querySelector('#prec-bar button');
-  /* already back to idle */
+  if(stored) flashSaved();
 }
 
 function discardPrecision(){
   clearTimeout(precTimer); clearInterval(precInterval);
   precSamples=[]; precResult=null;
+  setSaveBusy(false);
   setMeasuringStyle(false);
   document.getElementById('prec-progress').style.width='0%';
   document.getElementById('prec-countdown').textContent='60';
   document.getElementById('prec-n').textContent='0';
   document.getElementById('prec-sd').textContent='—';
   show('prec-idle',true); show('prec-measuring',false); show('prec-result',false);
+}
+
+/* one save button for everything: locked while averaging, then it saves the average */
+function setSaveBusy(on){
+  var btn=document.getElementById('btn-save');
+  btn.disabled=on; btn.style.opacity=on?'.35':'';
+}
+function flashSaved(){
+  var btn=document.getElementById('btn-save');
+  btn.textContent='✓ OK'; btn.classList.add('ok');
+  setTimeout(function(){ btn.textContent='ULOŽIT'; btn.classList.remove('ok'); }, 900);
 }
 
 function setMeasuringStyle(on){
@@ -537,6 +549,7 @@ function dot(id,c){ document.getElementById(id).className='dot '+c; }
 
 /* SAVE */
 function savePoint(){
+  if(precResult){ savePrecision(); return; }
   var note=document.getElementById('note-in').value.trim();
   var now=new Date();
   var p={
@@ -558,10 +571,7 @@ function savePoint(){
   var stored=persist();
   document.getElementById('note-in').value='';
   render(); updBtns();
-  var btn=document.getElementById('btn-save');
-  if(!stored) return;
-  btn.textContent='✓ OK'; btn.classList.add('ok');
-  setTimeout(function(){ btn.textContent='ULOŽIT'; btn.classList.remove('ok'); }, 900);
+  if(stored) flashSaved();
 }
 
 function esc(t){ return t.replace(/[&<>"]/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
@@ -580,7 +590,7 @@ function render(){
     d.innerHTML=
       '<div class="pt-num">#'+p.id+'</div>'+
       '<div>'+
-        '<div class="pt-note '+(p.note?'':'empty')+'">'+(p.note?esc(p.note):'(bez poznámky)')+'</div>'+
+        '<div class="pt-note '+(p.note?'':'empty')+'" role="button" onclick="editNote('+i+')">'+(p.note?esc(p.note):'(bez poznámky)')+' ✎</div>'+
         '<div class="pt-meta">'+
           '<div class="row">'+
             '<span><span class="ml">GEO</span> <span class="mv">'+fn(p.az_geo)+'</span></span>'+
@@ -605,6 +615,11 @@ function render(){
   });
 }
 
+function editNote(i){
+  var t=prompt('Číslo bodu / poznámka k záznamu #'+points[i].id, points[i].note||'');
+  if(t===null) return;
+  points[i].note=t.trim(); persist(); render();
+}
 function delPt(i){
   if(!confirm('Smazat bod #'+points[i].id+'?')) return;
   points.splice(i,1); persist(); render(); updBtns();
