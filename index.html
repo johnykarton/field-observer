@@ -255,7 +255,7 @@ body{background:#000;color:#fff;font-family:-apple-system,'Helvetica Neue',Arial
 
 <script>
 /* raise with every release; the service worker looks for this line */
-var APP_VERSION='2027-01-02c';
+var APP_VERSION='2027-01-02d';
 
 /* STATE */
 let gpsData=null, azTrue=null, azMag=null, azMagRaw=null, decl=null, tilt=null, gamma=null, points=[];
@@ -384,8 +384,13 @@ function planCheck(rec){
   if(!t) return;
   rec.plan_pt=t.name; rec.plan_az=+t.az.toFixed(1); rec.plan_diff=+angDiff(rec.az_geo,t.az).toFixed(1);
 }
+/* 1B, 1C… are further photos from the same place, turned away on purpose: record the difference, do not warn */
+function isExtra(note,point){
+  var n=plain(note||''), m=plain(point);
+  return n.indexOf(m)===0 && /^\s*[b-z]$/.test(n.slice(m.length));
+}
 function planWarn(rec){
-  if(rec.plan_diff==null||Math.abs(rec.plan_diff)<=PLAN_TOL) return;
+  if(rec.plan_diff==null||isExtra(rec.note,rec.plan_pt)||Math.abs(rec.plan_diff)<=PLAN_TOL) return;
   alert('Záznam je uložený, ale směr nesedí s plánem.\n\nBod '+rec.plan_pt+': kompas ukázal '+rec.az_geo+'°, má být '+rec.plan_az+'°.\nJste o '+Math.abs(rec.plan_diff)+'° '+(rec.plan_diff>0?'vpravo':'vlevo')+'.');
 }
 /* next free number for the nearest point: 8, 8B, 8C */
@@ -418,8 +423,9 @@ function updPlan(){
   if(!t||now==null){ st.className='plan-st'; planText('plan-st',t?'Čekám na kompas':'Bod nemá azimut'); }
   else{
     var d=angDiff(now,t.az), ok=Math.abs(d)<=PLAN_TOL;
-    st.className='plan-st '+(ok?'ok':'off');
-    planText('plan-st',(ok?'✓ sedí, odchylka ':'otočit '+(d>0?'doleva':'doprava')+' o ')+Math.abs(d).toFixed(0)+'°');
+    var extra=!ok&&isExtra(inp.value,n.p.name);
+    st.className='plan-st '+(ok?'ok':extra?'':'off');
+    planText('plan-st',(ok?'✓ sedí, odchylka ':extra?'další fotka, od plánu '+(d>0?'vpravo':'vlevo')+' o ':'otočit '+(d>0?'doleva':'doprava')+' o ')+Math.abs(d).toFixed(0)+'°');
   }
   planText('plan-vte',plan.vte.length?(plan.vte.length>4?'Větrníků: '+plan.vte.length:plan.vte.map(function(v){ var b=distBearing(gpsData,v); return v.name+' '+b.az.toFixed(1)+'° / '+(b.d/1000).toFixed(1)+' km'; }).join(' · ')):
     (n.d>50?'Pozor: plán bez větrníků, směr platí jen pro plánované místo.':''));
@@ -819,7 +825,7 @@ function render(){
             '<span><span class="ml">ACC</span> '+(p.acc!=null?'±'+Math.round(p.acc)+' m':'—')+'</span>'+
           '</div>'+
           (p.prec_n!=null?'<div class="row"><span style="color:#555;font-size:12px;">⊙ zpřesněno · n='+p.prec_n+' · σ='+p.prec_sd+'°</span></div>':'')+
-          (p.plan_diff!=null?'<div class="pd '+(Math.abs(p.plan_diff)<=PLAN_TOL?'ok':'off')+'">plán '+esc(p.plan_pt)+': '+p.plan_az+'° · odchylka '+(p.plan_diff>0?'+':'')+p.plan_diff+'°</div>':'')+
+          (p.plan_diff!=null?'<div class="pd '+(Math.abs(p.plan_diff)<=PLAN_TOL?'ok':isExtra(p.note,p.plan_pt)?'':'off')+'">plán '+esc(p.plan_pt)+': '+p.plan_az+'° · odchylka '+(p.plan_diff>0?'+':'')+p.plan_diff+'°</div>':'')+
           '<div class="pt-time">'+p.tsLocal+'</div>'+
         '</div>'+
       '</div>'+

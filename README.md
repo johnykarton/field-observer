@@ -19,7 +19,7 @@ Body se ukládají průběžně v telefonu a zůstanou i po zavření aplikace (
 Po prvním otevření se spustí i bez signálu (nahoře svítí „připraveno offline“)
 Nová verze se stáhne na pozadí a načte se až po klepnutí nebo při dalším spuštění
 Nový projekt – vyprázdní seznam, před tím upozorní na nepotvrzený export, poslední projekt jde vrátit
-Plán focení – nahrání bodů a větrníků z QGISu (viz níže), aplikace ukáže kam mířit a upozorní na odchylku nad 5°
+Plán focení – nahrání bodů a větrníků z QGISu (viz níže), aplikace ukáže kam mířit a upozorní na odchylku nad 5° (u dalších fotek bodu, 1B, 1C, ji jen zapíše)
 Funguje jako PWA – lze přidat na plochu jako ikonu
 
 Jak spustit
