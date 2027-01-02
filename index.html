@@ -23,6 +23,9 @@ body{background:#000;color:#fff;font-family:-apple-system,'Helvetica Neue',Arial
 .perm p{font-size:14px;color:#bbb;flex:1;line-height:1.4;}
 .btn-perm{background:#fff;color:#000;border:none;border-radius:6px;font-size:13px;font-weight:800;padding:8px 14px;cursor:pointer;}
 
+.ver{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 16px;background:#0a0a0a;font-size:12px;font-weight:600;color:#999;}
+.ver.new{background:#e6c000;color:#000;}
+
 .panel{display:grid;grid-template-columns:1fr 1fr;gap:2px;background:#1e1e1e;border-bottom:2px solid #2a2a2a;}
 .col{background:#000;padding:14px 14px 16px;}
 
@@ -60,7 +63,7 @@ body{background:#000;color:#fff;font-family:-apple-system,'Helvetica Neue',Arial
 
 .list-hdr{display:flex;align-items:center;justify-content:space-between;padding:9px 16px;background:#111;border-bottom:1px solid #1e1e1e;}
 .list-title{font-size:11px;font-weight:700;color:#555;letter-spacing:.08em;text-transform:uppercase;}
-.exp-row{display:flex;gap:5px;}
+.exp-row{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;}
 .btn-exp{background:#1a1a1a;border:1px solid #333;border-radius:6px;color:#aaa;font-size:11px;font-weight:700;padding:6px 10px;cursor:pointer;}
 .btn-exp:disabled{opacity:.2;cursor:not-allowed;}
 .btn-exp.danger{color:#f55;border-color:#411;}
@@ -97,6 +100,8 @@ body{background:#000;color:#fff;font-family:-apple-system,'Helvetica Neue',Arial
   <button class="btn-perm" onclick="reqPerm()">Povolit</button>
 </div>
 
+<div class="ver" id="ver-bar"><span id="ver-txt"></span><button class="btn-exp" id="ver-btn" style="display:none" onclick="location.reload()">NAČÍST</button></div>
+
 <div class="panel">
   <div class="col">
     <div class="lbl">Azimut (geo)</div>
@@ -106,7 +111,7 @@ body{background:#000;color:#fff;font-family:-apple-system,'Helvetica Neue',Arial
       <span class="az2-lbl">mag</span>
       <span class="az2-val dim" id="az-mag">—</span>
     </div>
-    <div class="decl-note" id="decl-note">deklinace: načítám…</div>
+    <div class="decl-note" id="decl-note">deklinace: čekám na GPS</div>
     <div class="visual-wrap">
       <svg viewBox="0 0 120 120" width="140" height="140">
         <circle cx="60" cy="60" r="56" fill="#080808" stroke="#2a2a2a" stroke-width="1.5"/>
@@ -214,7 +219,7 @@ body{background:#000;color:#fff;font-family:-apple-system,'Helvetica Neue',Arial
     <button class="btn-exp shr"     id="btn-csv-shr" onclick="shareFile('csv')"      disabled>↑</button>
     <button class="btn-exp"         id="btn-geo"     onclick="exportGeoJSON()"      disabled>GeoJSON ↓</button>
     <button class="btn-exp shr"     id="btn-geo-shr" onclick="shareFile('geojson')" disabled>↑</button>
-    <button class="btn-exp danger"  id="btn-clr"     onclick="clearAll()"           disabled>✕</button>
+    <button class="btn-exp danger"  id="btn-clr"     onclick="newProject()"         disabled>NOVÝ PROJEKT</button>
   </div>
 </div>
 
@@ -223,6 +228,9 @@ body{background:#000;color:#fff;font-family:-apple-system,'Helvetica Neue',Arial
 </div>
 
 <script>
+/* raise with every release; the service worker looks for this line */
+var APP_VERSION='2027-01-02';
+
 /* STATE */
 let gpsData=null, azTrue=null, azMag=null, azMagRaw=null, decl=null, tilt=null, gamma=null, points=[];
 var calBeta=0, calGamma=0;
@@ -412,7 +420,7 @@ function startGPS(){
     sv('acc-val', '±'+Math.round(gpsData.acc)+' m');
     dot('gps-dot','on');
     updateGpsQuality(gpsData.acc);
-    if(decl===null) fetchDecl(gpsData.lat, gpsData.lon);
+    updDecl();
   }, function(){ dot('gps-dot','err'); },
   {enableHighAccuracy:true, maximumAge:2000, timeout:10000});
 }
@@ -431,18 +439,51 @@ function updateGpsQuality(acc){
 }
 
 /* DECLINATION */
-function fetchDecl(lat,lon){
-  var url='https://www.ngdc.noaa.gov/geomag-web/calculators/calculateDeclination?lat='+lat.toFixed(4)+'&lon='+lon.toFixed(4)+'&resultFormat=json';
-  fetch(url)
-    .then(function(r){ return r.json(); })
-    .then(function(d){
-      decl=d.result[0].declination;
-      document.getElementById('decl-note').textContent='deklinace: '+(decl>=0?'+':'')+decl.toFixed(1)+'° ('+(decl>=0?'V':'Z')+')';
-    })
-    .catch(function(){
-      decl=4.5;
-      document.getElementById('decl-note').textContent='deklinace: ~+4.5° (approx)';
-    });
+/* World Magnetic Model WMM2025 (NOAA/BGS, valid 2025-2030), computed in the phone, no internet.
+   Four numbers per degree and order: g, h, yearly change of g, yearly change of h. */
+var WMM=[-29351.8,0,12,0,-1410.8,4545.4,9.7,-21.5,-2556.6,0,-11.6,0,2951.1,-3133.6,-5.2,-27.7,1649.3,-815.1,-8,-12.1,1361,0,-1.3,0,-2404.1,-56.6,-4.2,4,1243.8,
+237.5,0.4,-0.3,453.6,-549.5,-15.6,-4.1,895,0,-1.6,0,799.5,278.6,-2.4,-1.1,55.7,-133.9,-6,4.1,-281.1,212,5.6,1.6,12.1,-375.6,-7,-4.4,-233.2,0,0.6,0,
+368.9,45.4,1.4,-0.5,187.2,220.2,0,2.2,-138.7,-122.9,0.6,0.4,-142,43,2.2,1.7,20.9,106.1,0.9,1.9,64.4,0,-0.2,0,63.8,-18.4,-0.4,0.3,76.9,16.8,0.9,-1.6,
+-115.7,48.8,1.2,-0.4,-40.9,-59.8,-0.9,0.9,14.9,10.9,0.3,0.7,-60.7,72.7,0.9,0.9,79.5,0,0,0,-77,-48.9,-0.1,0.6,-8.8,-14.4,-0.1,0.5,59.3,-1,0.5,-0.8,15.8,
+23.4,-0.1,0,2.5,-7.4,-0.8,-1,-11.1,-25.1,-0.8,0.6,14.2,-2.3,0.8,-0.2,23.2,0,-0.1,0,10.8,7.1,0.2,-0.2,-17.5,-12.6,0,0.5,2,11.4,0.5,-0.4,-21.7,-9.7,-0.1,
+0.4,16.9,12.7,0.3,-0.5,15,0.7,0.2,-0.6,-16.8,-5.2,0,0.3,0.9,3.9,0.2,0.2,4.6,0,0,0,7.8,-24.8,-0.1,-0.3,3,12.2,0.1,0.3,-0.2,8.3,0.3,-0.3,-2.5,-3.3,-0.3,
+0.3,-13.1,-5.2,0,0.2,2.4,7.2,0.3,-0.1,8.6,-0.6,-0.1,-0.2,-8.7,0.8,0.1,0.4,-12.9,10,-0.1,0.1,-1.3,0,0.1,0,-6.4,3.3,0,0,0.2,0,0.1,0,2,2.4,0.1,-0.2,-1,
+5.3,0,0.1,-0.6,-9.1,-0.3,-0.1,-0.9,0.4,0,0.1,1.5,-4.2,-0.1,0,0.9,-3.8,-0.1,-0.1,-2.7,0.9,0,0.2,-3.9,-9.1,0,0,2.9,0,0,0,-1.5,0,0,0,-2.5,2.9,0,0.1,2.4,
+-0.6,0,0,-0.6,0.2,0,0.1,-0.1,0.5,-0.1,0,-0.6,-0.3,0,0,-0.1,-1.2,0,0.1,1.1,-1.7,-0.1,0,-1,-2.9,-0.1,0,-0.2,-1.8,-0.1,0,2.6,-2.3,-0.1,0,-2,0,0,0,-0.2,
+-1.3,0,0,0.3,0.7,0,0,1.2,1,0,-0.1,-1.3,-1.4,0,0.1,0.6,0,0,0,0.6,0.6,0.1,0,0.5,-0.1,0,0,-0.1,0.8,0,0,-0.4,0.1,0,0,-0.2,-1,-0.1,0,-1.3,0.1,0,0,-0.7,0.2,
+-0.1,-0.1];
+function wmmDecl(lat,lon,altM,date){
+  var rad=Math.PI/180, phi=lat*rad, lam=lon*rad, h=(altM||0)/1000;
+  var t=date.getUTCFullYear()+(date-Date.UTC(date.getUTCFullYear(),0,1))/31557600000-2025;
+  var A=6378.137, e2=0.00669437999014, N=A/Math.sqrt(1-e2*Math.sin(phi)*Math.sin(phi));
+  var px=(N+h)*Math.cos(phi), pz=(N*(1-e2)+h)*Math.sin(phi), rr=Math.sqrt(px*px+pz*pz);
+  var phiC=Math.asin(pz/rr), c=Math.sin(phiC), s=Math.cos(phiC);
+  var P=[[1]], D=[[0]], X=0, Y=0, Z=0, k=0;
+  for(var n=1;n<=12;n++){
+    P[n]=[]; D[n]=[];
+    var q=Math.pow(6371.2/rr,n+2);
+    for(var m=0;m<=n;m++){
+      if(m===n){
+        var f=n>1?Math.sqrt((2*n-1)/(2*n)):1;
+        P[n][n]=f*s*P[n-1][n-1]; D[n][n]=f*(s*D[n-1][n-1]+c*P[n-1][n-1]);
+      }else{
+        var d=Math.sqrt(n*n-m*m), w=m<=n-2?Math.sqrt((n-1)*(n-1)-m*m):0;
+        P[n][m]=((2*n-1)*c*P[n-1][m]-(w?w*P[n-2][m]:0))/d;
+        D[n][m]=((2*n-1)*(c*D[n-1][m]-s*P[n-1][m])-(w?w*D[n-2][m]:0))/d;
+      }
+      var g=WMM[k]+t*WMM[k+2], hh=WMM[k+1]+t*WMM[k+3]; k+=4;
+      var cm=Math.cos(m*lam), sm=Math.sin(m*lam);
+      X+=q*(g*cm+hh*sm)*D[n][m];
+      Y+=q*m*(g*sm-hh*cm)*P[n][m]/s;
+      Z-=q*(n+1)*(g*cm+hh*sm)*P[n][m];
+    }
+  }
+  return Math.atan2(Y, X*Math.cos(phiC-phi)-Z*Math.sin(phiC-phi))/rad;
+}
+function updDecl(){
+  var now=new Date();
+  decl=wmmDecl(gpsData.lat, gpsData.lon, gpsData.alt, now);
+  document.getElementById('decl-note').textContent='deklinace: '+(decl>=0?'+':'')+decl.toFixed(1)+'° ('+(decl>=0?'V':'Z')+')'+(now.getFullYear()>=2030?' · zastaralý model':'');
 }
 
 /* ORIENTATION */
@@ -581,7 +622,7 @@ function render(){
   var c=document.getElementById('pts-list');
   document.getElementById('count-lbl').textContent='Uložené body ('+points.length+')';
   c.innerHTML='';
-  if(!points.length){ c.innerHTML='<div class="empty-msg">Zatím žádné body</div>'; return; }
+  if(!points.length){ c.innerHTML='<div class="empty-msg">Zatím žádné body'+(getItem(PREV_KEY)?'<br><br><button class="btn-exp" onclick="restoreProject()">VRÁTIT PŘEDCHOZÍ PROJEKT</button>':'')+'</div>'; return; }
   points.forEach(function(p,i){
     var d=document.createElement('div');
     d.className='pt';
@@ -624,10 +665,28 @@ function delPt(i){
   if(!confirm('Smazat bod #'+points[i].id+'?')) return;
   points.splice(i,1); persist(); render(); updBtns();
 }
-function clearAll(){
-  if(!points.length || !confirm('Smazat všech '+points.length+' bodů?')) return;
+/* NEW PROJECT – only after everything was exported; the last project can still be brought back */
+var EXPORT_KEY='field-observer-exported', PREV_KEY='field-observer-predchozi';
+function getItem(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
+function markExported(snapshot){ try{ localStorage.setItem(EXPORT_KEY, snapshot); }catch(e){} }
+function newProject(){
+  if(!points.length) return;
+  var all=JSON.stringify(points);
+  if(getItem(EXPORT_KEY)!==all){
+    alert('Nejdřív body vyexportujte do CSV nebo GeoJSON.\n\nOd posledního exportu něco přibylo nebo se změnilo, nebo export ještě neproběhl.'+(points.some(noPos)?'\n\nNěkteré body nemají polohu a do GeoJSON se nedostanou, použijte CSV.':''));
+    return;
+  }
+  if(!confirm('Začít nový projekt? Seznam ('+points.length+') se vyprázdní a číslování začne od 1.')) return;
+  try{ localStorage.setItem(PREV_KEY, all); }
+  catch(e){ alert('Předchozí projekt se nepodařilo odložit, seznam zůstává beze změny.'); return; }
   points=[]; persist(); render(); updBtns();
 }
+function restoreProject(){
+  if(points.length) return;
+  try{ points=JSON.parse(getItem(PREV_KEY))||[]; }catch(e){ points=[]; }
+  persist(); render(); updBtns();
+}
+function noPos(p){ return p.lat==null || p.lon==null; }
 function updBtns(){
   var h=points.length>0;
   ['btn-csv','btn-csv-shr','btn-geo','btn-geo-shr','btn-clr'].forEach(function(id){
@@ -679,10 +738,12 @@ var IS_IOS=/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform==
 function exportCSV(){
   if(IS_IOS){ shareFile('csv'); return; }
   dlFile('field_observer_'+ds()+'.csv', buildCSV(), 'text/csv');
+  markExported(JSON.stringify(points));
 }
 function exportGeoJSON(){
   if(IS_IOS){ shareFile('geojson'); return; }
   dlFile('field_observer_'+ds()+'.geojson', buildGeoJSON(), 'application/json');
+  if(!points.some(noPos)) markExported(JSON.stringify(points));
 }
 
 /* SHARE */
@@ -691,17 +752,20 @@ function shareFile(type){
   var name='field_observer_'+ds()+(isCsv?'.csv':'.geojson');
   var content=isCsv?buildCSV():buildGeoJSON();
   var mime=isCsv?'text/csv':'application/json';
+  var snapshot=isCsv||!points.some(noPos) ? JSON.stringify(points) : null;
 
   if(navigator.share && navigator.canShare){
     var file=new File([content], name, {type:mime});
     if(navigator.canShare({files:[file]})){
       navigator.share({files:[file], title:'Field Observer export'})
+        .then(function(){ if(snapshot) markExported(snapshot); })
         .catch(function(e){ if(e.name!=='AbortError') alert('Export se nepodařil, zkuste to znovu. Body zůstávají uložené v telefonu.'); });
       return;
     }
   }
   /* fallback – plain download */
   dlFile(name, content, mime);
+  if(snapshot) markExported(snapshot);
 }
 
 /* HELPERS */
@@ -721,11 +785,34 @@ function dlFile(name,content,mime){
 loadPoints(); startGPS(); initOri(); render(); updBtns();
 if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function(){});
 
-/* SERVICE WORKER – only on GitHub Pages */
-if('serviceWorker' in navigator && location.hostname.endsWith('github.io')){
-  navigator.serviceWorker.register('/field-observer/sw.js')
-    .catch(function(e){ console.warn('SW:', e); });
+/* OFFLINE COPY AND UPDATES – a new version waits for a tap, it never replaces the running one by itself */
+var newVersion=null;
+function verMsg(t){ document.getElementById('ver-txt').textContent='Verze '+APP_VERSION+' · '+t; }
+function checkVersion(){
+  if(newVersion) return;
+  navigator.serviceWorker.ready.then(function(reg){
+    var ch=new MessageChannel();
+    ch.port1.onmessage=function(e){
+      var d=e.data;
+      if(d.online && d.version!==APP_VERSION){
+        newVersion=d.version;
+        document.getElementById('ver-txt').textContent='Stažená nová verze '+newVersion;
+        document.getElementById('ver-btn').style.display='';
+        document.getElementById('ver-bar').classList.add('new');
+      }else if(d.online) verMsg('připraveno offline');
+      else verMsg(d.saved?'připraveno offline, bez spojení':'NENÍ připraveno offline');
+    };
+    reg.active.postMessage('check',[ch.port2]);
+  });
 }
+verMsg('offline kopie se připravuje…');
+if('serviceWorker' in navigator && (location.hostname.endsWith('github.io') || location.hostname==='localhost')){
+  navigator.serviceWorker.register('/field-observer/sw.js',{updateViaCache:'none'})
+    .catch(function(e){ console.warn('SW:', e); });
+  checkVersion();
+  navigator.serviceWorker.addEventListener('controllerchange', checkVersion);
+  document.addEventListener('visibilitychange', function(){ if(!document.hidden) checkVersion(); });
+}else verMsg('bez offline režimu');
 </script>
 </body>
 </html>
