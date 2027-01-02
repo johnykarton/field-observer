@@ -61,6 +61,16 @@ body{background:#000;color:#fff;font-family:-apple-system,'Helvetica Neue',Arial
 .btn-save:active{opacity:.6;}
 .btn-save.ok{background:#2a2a2a;color:#fff;}
 
+.plan{padding:10px 16px;background:#111;border-bottom:2px solid #2a2a2a;}
+.plan-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:700;color:#999;}
+.plan-main{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-top:8px;}
+.plan-pt{font-size:15px;font-weight:800;color:#fff;}
+.plan-az{font-size:24px;font-weight:800;color:#fff;font-variant-numeric:tabular-nums;white-space:nowrap;}
+.plan-st{font-size:16px;font-weight:800;margin-top:4px;color:#999;}
+.plan-st.ok,.pd.ok{color:#5d5;}.plan-st.off,.pd.off{color:#fa3;}
+.plan-vte{font-size:12px;color:#999;margin-top:4px;line-height:1.5;}
+.pd{font-size:13px;font-weight:700;}
+
 .list-hdr{display:flex;align-items:center;justify-content:space-between;padding:9px 16px;background:#111;border-bottom:1px solid #1e1e1e;}
 .list-title{font-size:11px;font-weight:700;color:#555;letter-spacing:.08em;text-transform:uppercase;}
 .exp-row{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;}
@@ -207,6 +217,22 @@ body{background:#000;color:#fff;font-family:-apple-system,'Helvetica Neue',Arial
   </div>
 </div>
 
+<div class="plan">
+  <div class="plan-hdr">
+    <span id="plan-info"></span>
+    <span class="exp-row">
+      <button class="btn-exp" id="btn-plan" onclick="document.getElementById('plan-file').click()">NAHRÁT PLÁN</button>
+      <button class="btn-exp danger" id="btn-plan-del" onclick="removePlan()">✕</button>
+    </span>
+  </div>
+  <div id="plan-live" style="display:none;">
+    <div class="plan-main"><span class="plan-pt" id="plan-pt"></span><span class="plan-az" id="plan-az"></span></div>
+    <div class="plan-st" id="plan-st"></div>
+    <div class="plan-vte" id="plan-vte"></div>
+  </div>
+  <input type="file" id="plan-file" multiple style="display:none;" onchange="loadPlanFiles(this)">
+</div>
+
 <div class="save-form">
   <input class="note-in" id="note-in" type="text" placeholder="ID fotky / poznámka…" autocomplete="off" autocorrect="off" spellcheck="false">
   <button class="btn-save" id="btn-save" onclick="savePoint()">ULOŽIT</button>
@@ -229,7 +255,7 @@ body{background:#000;color:#fff;font-family:-apple-system,'Helvetica Neue',Arial
 
 <script>
 /* raise with every release; the service worker looks for this line */
-var APP_VERSION='2027-01-02b';
+var APP_VERSION='2027-01-02c';
 
 /* STATE */
 let gpsData=null, azTrue=null, azMag=null, azMagRaw=null, decl=null, tilt=null, gamma=null, points=[];
@@ -258,6 +284,146 @@ function persist(){
 window.addEventListener('storage', function(e){
   if(e.key===STORE_KEY || e.key===null){ loadPoints(); render(); updBtns(); }
 });
+
+/* PHOTO PLAN – GeoJSON from QGIS (WGS 84): photo points with a planned azimuth, and turbines */
+var PLAN_KEY='field-observer-plan', PLAN_TOL=5, PLAN_NEAR=300;
+var plan=null, autoNote='';
+try{ plan=JSON.parse(localStorage.getItem(PLAN_KEY)); }catch(e){}
+
+function plain(t){ return String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim(); }
+function prop(props,names){
+  var keys=Object.keys(props||{});
+  for(var i=0;i<names.length;i++) for(var j=0;j<keys.length;j++)
+    if(plain(keys[j])===names[i] && props[keys[j]]!=null && String(props[keys[j]]).trim()!=='') return props[keys[j]];
+  return null;
+}
+function kindOf(t){
+  t=plain(t);
+  if(/foceni|pozorov|stanovist|bod|photo/.test(t)) return 'pt';
+  if(/vte|turb|vetrn|wtg/.test(t)) return 'vte';
+  return null;
+}
+function parsePlan(text,fileName,out){
+  var g=JSON.parse(text.replace(/^\uFEFF/,''));
+  var feats=g.type==='FeatureCollection'?g.features:g.type==='Feature'?[g]:null;
+  if(!feats) throw new Error('není to GeoJSON s body');
+  var layer=kindOf(g.name||'')||kindOf(fileName);
+  feats.forEach(function(f){
+    var geo=f.geometry; if(!geo) return;
+    var cs=geo.type==='Point'?[geo.coordinates]:geo.type==='MultiPoint'?geo.coordinates:[];
+    cs.forEach(function(c){
+      if(!isFinite(c[0])||!isFinite(c[1])||Math.abs(c[0])>180||Math.abs(c[1])>90) throw new Error('souřadnice nejsou ve WGS 84 (EPSG:4326)');
+      var pr=f.properties||{};
+      var name=prop(pr,['cislo','cislo_bodu','bod','oznaceni','nazev','name','jmeno','label','popis','id','fid']);
+      var az=prop(pr,['azimut','azimuth','az','smer','az_geo_deg']);
+      az=az==null?null:parseFloat(String(az).replace(',','.'));
+      if(az!=null && !isFinite(az)) az=null;
+      var type=prop(pr,['typ','type','druh']);
+      var kind=(type!=null&&kindOf(type))||(name!=null&&/^(ve|vte|wtg|vt)[\s_.-]*\d+/i.test(plain(name))?'vte':null)||(az!=null?'pt':null)||layer||'pt';
+      var list=kind==='vte'?out.vte:out.pts;
+      list.push({name:name!=null?String(name).trim():String(list.length+1), lat:+c[1], lon:+c[0], az:kind==='pt'&&az!=null?(az%360+360)%360:null});
+    });
+  });
+}
+function loadPlanFiles(input){
+  var files=Array.prototype.slice.call(input.files), out={pts:[],vte:[]};
+  if(!files.length) return;
+  Promise.all(files.map(function(f){
+    return f.text().then(function(t){
+      try{ parsePlan(t,f.name,out); }catch(e){ throw new Error(f.name+': '+(e instanceof SyntaxError?'soubor nejde přečíst jako GeoJSON':e.message)); }
+    });
+  })).then(function(){
+    if(!out.pts.length) throw new Error('v souboru nejsou žádné body focení');
+    var noAz=out.pts.filter(function(p){ return p.az==null; }).length;
+    if(noAz===out.pts.length && !out.vte.length) throw new Error('chybí azimuty i větrníky, není s čím porovnávat');
+    localStorage.setItem(PLAN_KEY, JSON.stringify(out));
+    plan=out; updPlan();
+    alert('Plán je nahraný.\n\nBody focení ('+out.pts.length+'): '+out.pts.map(function(p){return p.name;}).join(', ')+
+      '\nVětrníky ('+out.vte.length+'): '+(out.vte.map(function(p){return p.name;}).join(', ')||'žádné')+
+      (noAz?'\n\nBez plánovaného azimutu: '+noAz:'')+(out.vte.length?'':'\n\nBez větrníků se směr nepřepočítá, když budete stát jinde.'));
+  }).catch(function(e){ alert('Plán se nepodařilo nahrát.\n'+e.message); });
+  input.value='';
+}
+function removePlan(){
+  if(!confirm('Odebrat plán focení? Uložené body zůstanou.')) return;
+  try{ localStorage.removeItem(PLAN_KEY); }catch(e){}
+  plan=null; updPlan();
+}
+
+function distBearing(a,b){
+  var k=Math.PI/180, p1=a.lat*k, p2=b.lat*k, dl=(b.lon-a.lon)*k;
+  var h=Math.pow(Math.sin((p2-p1)/2),2)+Math.cos(p1)*Math.cos(p2)*Math.pow(Math.sin(dl/2),2);
+  return {d:12742000*Math.asin(Math.sqrt(h)),
+          az:(Math.atan2(Math.sin(dl)*Math.cos(p2), Math.cos(p1)*Math.sin(p2)-Math.sin(p1)*Math.cos(p2)*Math.cos(dl))/k+360)%360};
+}
+function angDiff(a,b){ return ((a-b)%360+540)%360-180; }
+function vteMid(pos){ return circMeanDeg(plan.vte.map(function(v){ return distBearing(pos,v).az; })); }
+/* the number the person typed wins (8, 8B), otherwise the nearest point */
+function planPoint(pos,note){
+  var n=plain(note||''), hit=null, best=null;
+  plan.pts.forEach(function(p){
+    var m=plain(p.name);
+    if(n===m) hit=p;
+    else if(!hit && n.indexOf(m)===0 && /^\s*[a-z]$/.test(n.slice(m.length))) hit=p;
+    var d=distBearing(pos,p).d;
+    if(!best||d<best.d) best={p:p,d:d};
+  });
+  return hit?{p:hit,d:distBearing(pos,hit).d}:best;
+}
+/* Where to aim from the real position. With turbines the planned framing is kept:
+   the planned offset from the middle of the turbines is added to their bearing from here. */
+function planTarget(pos,note){
+  if(!plan||pos.lat==null||pos.lon==null) return null;
+  var n=planPoint(pos,note), az=n.p.az;
+  if(plan.vte.length) az=vteMid(pos)+(az!=null?angDiff(az,vteMid(n.p)):0);
+  return az==null?null:{name:n.p.name, d:n.d, az:(az+360)%360};
+}
+function planCheck(rec){
+  delete rec.plan_pt; delete rec.plan_az; delete rec.plan_diff;
+  var t=rec.az_geo!=null&&rec.decl!=null?planTarget(rec,rec.note):null;
+  if(!t) return;
+  rec.plan_pt=t.name; rec.plan_az=+t.az.toFixed(1); rec.plan_diff=+angDiff(rec.az_geo,t.az).toFixed(1);
+}
+function planWarn(rec){
+  if(rec.plan_diff==null||Math.abs(rec.plan_diff)<=PLAN_TOL) return;
+  alert('Záznam je uložený, ale směr nesedí s plánem.\n\nBod '+rec.plan_pt+': kompas ukázal '+rec.az_geo+'°, má být '+rec.plan_az+'°.\nJste o '+Math.abs(rec.plan_diff)+'° '+(rec.plan_diff>0?'vpravo':'vlevo')+'.');
+}
+/* next free number for the nearest point: 8, 8B, 8C */
+function freeNote(name){
+  var used=points.map(function(p){ return plain(p.note||''); }), n=plain(name);
+  if(used.indexOf(n)<0) return name;
+  for(var c=66;c<91;c++){ var x=name+String.fromCharCode(c); if(used.indexOf(plain(x))<0) return x; }
+  return name;
+}
+function planText(id,t){ var el=document.getElementById(id); if(el.textContent!==t) el.textContent=t; }
+function updPlan(){
+  show('plan-live',!!plan); show('btn-plan-del',!!plan);
+  planText('btn-plan',plan?'ZMĚNIT':'NAHRÁT PLÁN');
+  planText('plan-info',plan?'Plán: body '+plan.pts.length+' · VTE '+plan.vte.length:'Plán focení (GeoJSON z QGISu)');
+  var inp=document.getElementById('note-in'), isAuto=inp.value===autoNote;
+  if(!plan||!gpsData){
+    if(isAuto&&autoNote){ inp.value=''; } if(isAuto) autoNote='';
+    planText('plan-pt',plan?'Čekám na GPS':''); planText('plan-az',''); planText('plan-st',''); planText('plan-vte','');
+    return;
+  }
+  if(isAuto && document.activeElement!==inp){
+    var near=planPoint(gpsData,'');
+    autoNote=near.d<=PLAN_NEAR?freeNote(near.p.name):'';
+    inp.value=autoNote;
+  }
+  var n=planPoint(gpsData,inp.value), t=planTarget(gpsData,inp.value);
+  planText('plan-pt','BOD '+n.p.name+' · '+(n.d<1000?Math.round(n.d)+' m':(n.d/1000).toFixed(1)+' km'));
+  planText('plan-az',t?'→ '+t.az.toFixed(1)+'°':'');
+  var now=precResult?precResult.az_geo:(decl!=null?azTrue:null), st=document.getElementById('plan-st');
+  if(!t||now==null){ st.className='plan-st'; planText('plan-st',t?'Čekám na kompas':'Bod nemá azimut'); }
+  else{
+    var d=angDiff(now,t.az), ok=Math.abs(d)<=PLAN_TOL;
+    st.className='plan-st '+(ok?'ok':'off');
+    planText('plan-st',(ok?'✓ sedí, odchylka ':'otočit '+(d>0?'doleva':'doprava')+' o ')+Math.abs(d).toFixed(0)+'°');
+  }
+  planText('plan-vte',plan.vte.length?(plan.vte.length>4?'Větrníků: '+plan.vte.length:plan.vte.map(function(v){ var b=distBearing(gpsData,v); return v.name+' '+b.az.toFixed(1)+'° / '+(b.d/1000).toFixed(1)+' km'; }).join(' · ')):
+    (n.d>50?'Pozor: plán bez větrníků, směr platí jen pro plánované místo.':''));
+}
 
 /* PRECISION MEASUREMENT */
 var precSamples=[], precTimer=null, precInterval=null, precResult=null;
@@ -322,7 +488,7 @@ function savePrecision(){
   if(!precResult) return;
   var note=document.getElementById('note-in').value.trim();
   var now=new Date();
-  points.unshift({
+  var p={
     id: points.length ? points[0].id+1 : 1,
     timestamp: now.toISOString(), tsLocal: now.toLocaleString('cs-CZ'),
     lat: gpsData?gpsData.lat:null, lon: gpsData?gpsData.lon:null,
@@ -332,12 +498,15 @@ function savePrecision(){
     tilt: precResult.tilt, gamma: precResult.gamma,
     prec_n: precResult.n, prec_sd: precResult.sd,
     note: note
-  });
+  };
+  planCheck(p); points.unshift(p);
   var stored=persist();
-  document.getElementById('note-in').value='';
+  document.getElementById('note-in').value=''; autoNote='';
   discardPrecision();
   render(); updBtns();
   if(stored) flashSaved();
+  updPlan();
+  if(stored) setTimeout(function(){ planWarn(p); }, 50);
 }
 
 function discardPrecision(){
@@ -608,11 +777,13 @@ function savePoint(){
     gamma:  gamma!=null  ? Math.round(gamma)  : null,
     note: note
   };
-  points.unshift(p);
+  planCheck(p); points.unshift(p);
   var stored=persist();
-  document.getElementById('note-in').value='';
+  document.getElementById('note-in').value=''; autoNote='';
   render(); updBtns();
   if(stored) flashSaved();
+  updPlan();
+  if(stored) setTimeout(function(){ planWarn(p); }, 50);
 }
 
 function esc(t){ return t.replace(/[&<>"]/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
@@ -648,6 +819,7 @@ function render(){
             '<span><span class="ml">ACC</span> '+(p.acc!=null?'±'+Math.round(p.acc)+' m':'—')+'</span>'+
           '</div>'+
           (p.prec_n!=null?'<div class="row"><span style="color:#555;font-size:12px;">⊙ zpřesněno · n='+p.prec_n+' · σ='+p.prec_sd+'°</span></div>':'')+
+          (p.plan_diff!=null?'<div class="pd '+(Math.abs(p.plan_diff)<=PLAN_TOL?'ok':'off')+'">plán '+esc(p.plan_pt)+': '+p.plan_az+'° · odchylka '+(p.plan_diff>0?'+':'')+p.plan_diff+'°</div>':'')+
           '<div class="pt-time">'+p.tsLocal+'</div>'+
         '</div>'+
       '</div>'+
@@ -659,7 +831,7 @@ function render(){
 function editNote(i){
   var t=prompt('Číslo bodu / poznámka k záznamu #'+points[i].id, points[i].note||'');
   if(t===null) return;
-  points[i].note=t.trim(); persist(); render();
+  points[i].note=t.trim(); planCheck(points[i]); persist(); render();
 }
 function delPt(i){
   if(!confirm('Smazat bod #'+points[i].id+'?')) return;
@@ -675,7 +847,7 @@ function newProject(){
   var all=JSON.stringify(points);
   var n=points.length, ask='Začít nový projekt? Seznam ('+n+') se vyprázdní a číslování začne od 1.';
   if(getItem(EXPORT_KEY)!==all) ask='POZOR: telefon nepotvrdil export těchto bodů ('+n+').\n\nZkontrolujte, že soubor máte uložený.'+(points.some(noPos)?' Body bez polohy jsou jen v CSV.':'')+'\n\nMáte ho a chcete začít nový projekt?';
-  if(!confirm(ask+'\n\nPoslední projekt půjde vrátit.')) return;
+  if(!confirm(ask+'\n\nPoslední projekt půjde vrátit.'+(plan?' Plán focení zůstane nahraný.':''))) return;
   try{ localStorage.setItem(PREV_KEY, all); }
   catch(e){ alert('Předchozí projekt se nepodařilo odložit, seznam zůstává beze změny.'); return; }
   points=[]; persist(); render(); updBtns();
@@ -695,7 +867,7 @@ function updBtns(){
 
 /* BUILD DATA */
 function buildCSV(){
-  var h='id,timestamp,lat,lon,alt_m,acc_m,az_geo_deg,az_mag_deg,decl_deg,tilt_beta_deg,tilt_gamma_deg,prec_samples,prec_sd_deg,note';
+  var h='id,timestamp,lat,lon,alt_m,acc_m,az_geo_deg,az_mag_deg,decl_deg,tilt_beta_deg,tilt_gamma_deg,prec_samples,prec_sd_deg,note,plan_point,plan_az_deg,plan_diff_deg';
   var rows=points.slice().reverse().map(function(p){
     return [
       p.id, p.timestamp,
@@ -704,7 +876,8 @@ function buildCSV(){
       p.az_geo!=null?p.az_geo:'', p.az_mag!=null?p.az_mag:'', p.decl!=null?p.decl:'',
       p.tilt!=null?p.tilt:'', p.gamma!=null?p.gamma:'',
       p.prec_n!=null?p.prec_n:'', p.prec_sd!=null?p.prec_sd:'',
-      '"'+(p.note||'').replace(/"/g,'""')+'"'
+      '"'+(p.note||'').replace(/"/g,'""')+'"',
+      p.plan_pt!=null?'"'+p.plan_pt.replace(/"/g,'""')+'"':'', p.plan_az!=null?p.plan_az:'', p.plan_diff!=null?p.plan_diff:''
     ].join(',');
   });
   return [h].concat(rows).join('\n');
@@ -721,6 +894,7 @@ function buildGeoJSON(){
         gps_accuracy_m:p.acc, note:p.note
       };
       if(p.prec_n!=null){ props.prec_samples=p.prec_n; props.prec_sd_deg=p.prec_sd; }
+      if(p.plan_diff!=null){ props.plan_point=p.plan_pt; props.plan_az_deg=p.plan_az; props.plan_diff_deg=p.plan_diff; }
       return {
         type:'Feature',
         geometry:{type:'Point', coordinates: p.alt!=null?[p.lon,p.lat,p.alt]:[p.lon,p.lat]},
@@ -782,6 +956,7 @@ function dlFile(name,content,mime){
 
 /* INIT */
 loadPoints(); startGPS(); initOri(); render(); updBtns();
+updPlan(); setInterval(function(){ if(plan&&!document.hidden) updPlan(); }, 300);
 if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function(){});
 
 /* OFFLINE COPY AND UPDATES – a new version waits for a tap, it never replaces the running one by itself */
