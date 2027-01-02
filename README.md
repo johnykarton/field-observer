@@ -18,7 +18,7 @@ Export – CSV a GeoJSON kompatibilní s QGIS / QField
 Body se ukládají průběžně v telefonu a zůstanou i po zavření aplikace (Safari a ikona na ploše mají každý svoje úložiště)
 Po prvním otevření se spustí i bez signálu (nahoře svítí „připraveno offline“)
 Nová verze se stáhne na pozadí a načte se až po klepnutí nebo při dalším spuštění
-Nový projekt – vyprázdní seznam až po exportu, poslední projekt jde vrátit
+Nový projekt – vyprázdní seznam, před tím upozorní na nepotvrzený export, poslední projekt jde vrátit
 Funguje jako PWA – lze přidat na plochu jako ikonu
 
 Jak spustit

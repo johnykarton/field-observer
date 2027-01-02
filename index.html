@@ -229,7 +229,7 @@ body{background:#000;color:#fff;font-family:-apple-system,'Helvetica Neue',Arial
 
 <script>
 /* raise with every release; the service worker looks for this line */
-var APP_VERSION='2027-01-02';
+var APP_VERSION='2027-01-02b';
 
 /* STATE */
 let gpsData=null, azTrue=null, azMag=null, azMagRaw=null, decl=null, tilt=null, gamma=null, points=[];
@@ -665,18 +665,17 @@ function delPt(i){
   if(!confirm('Smazat bod #'+points[i].id+'?')) return;
   points.splice(i,1); persist(); render(); updBtns();
 }
-/* NEW PROJECT – only after everything was exported; the last project can still be brought back */
+/* NEW PROJECT – iOS does not reliably confirm that a shared file was saved, so an unconfirmed export
+   only asks, it never blocks; the last project can still be brought back */
 var EXPORT_KEY='field-observer-exported', PREV_KEY='field-observer-predchozi';
 function getItem(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
 function markExported(snapshot){ try{ localStorage.setItem(EXPORT_KEY, snapshot); }catch(e){} }
 function newProject(){
   if(!points.length) return;
   var all=JSON.stringify(points);
-  if(getItem(EXPORT_KEY)!==all){
-    alert('Nejdřív body vyexportujte do CSV nebo GeoJSON.\n\nOd posledního exportu něco přibylo nebo se změnilo, nebo export ještě neproběhl.'+(points.some(noPos)?'\n\nNěkteré body nemají polohu a do GeoJSON se nedostanou, použijte CSV.':''));
-    return;
-  }
-  if(!confirm('Začít nový projekt? Seznam ('+points.length+') se vyprázdní a číslování začne od 1.')) return;
+  var n=points.length, ask='Začít nový projekt? Seznam ('+n+') se vyprázdní a číslování začne od 1.';
+  if(getItem(EXPORT_KEY)!==all) ask='POZOR: telefon nepotvrdil export těchto bodů ('+n+').\n\nZkontrolujte, že soubor máte uložený.'+(points.some(noPos)?' Body bez polohy jsou jen v CSV.':'')+'\n\nMáte ho a chcete začít nový projekt?';
+  if(!confirm(ask+'\n\nPoslední projekt půjde vrátit.')) return;
   try{ localStorage.setItem(PREV_KEY, all); }
   catch(e){ alert('Předchozí projekt se nepodařilo odložit, seznam zůstává beze změny.'); return; }
   points=[]; persist(); render(); updBtns();
